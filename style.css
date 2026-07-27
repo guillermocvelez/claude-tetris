@@ -88,6 +88,36 @@ body {
   color: var(--primary);
 }
 
+/* ---- Skin selector ---- */
+.skin-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.skin-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.skin-select select {
+  background: var(--panel-bg-secondary);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.skin-select select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 /* ---- Theme toggle ---- */
 .theme-toggle {
   display: flex;
