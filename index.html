@@ -64,7 +64,37 @@
       <div class="overlay-box">
         <p id="overlay-title">GAME OVER</p>
         <p id="overlay-score"></p>
+
+        <div id="highscore-form" class="highscore-form hidden">
+          <p class="highscore-form-label">¡Nuevo récord! Ingresa tu nombre:</p>
+          <div class="highscore-form-row">
+            <input type="text" id="highscore-name-input" maxlength="12" placeholder="Tu nombre" autocomplete="off" />
+            <button id="highscore-submit-btn">Guardar</button>
+          </div>
+        </div>
+
+        <div class="highscores-panel">
+          <span class="label">TOP 5 RECORDS</span>
+          <table id="overlay-highscores-table" class="highscores-table"></table>
+          <p id="overlay-highscores-stats" class="highscores-stats"></p>
+        </div>
+
         <button id="restart-btn">Reiniciar</button>
+      </div>
+    </div>
+
+    <div id="start-screen" class="overlay">
+      <div class="overlay-box">
+        <p id="start-title">TETRIS</p>
+
+        <div class="highscores-panel">
+          <span class="label">TOP 5 RECORDS</span>
+          <table id="start-highscores-table" class="highscores-table"></table>
+          <p id="start-highscores-stats" class="highscores-stats"></p>
+        </div>
+
+        <button id="play-btn">Jugar</button>
+        <button id="reset-scores-btn" class="secondary-btn">Resetear records</button>
       </div>
     </div>
   </div>
