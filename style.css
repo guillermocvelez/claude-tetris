@@ -183,12 +183,21 @@ body {
   letter-spacing: 1px;
 }
 
-#next-canvas {
+#next-canvas,
+#hold-canvas {
   display: block;
   border: 1px solid var(--border);
   background: var(--panel-bg);
   border-radius: 4px;
   transition: background 0.2s, border-color 0.2s;
+}
+
+#hold-panel {
+  transition: opacity 0.15s;
+}
+
+#hold-panel.locked {
+  opacity: 0.35;
 }
 
 /* ---- Controles ---- */

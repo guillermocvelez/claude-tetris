@@ -13,6 +13,11 @@ const COLORS = [
   '#e57373', // Z - red
   '#82b1ff', // J - pale blue
   '#ffb74d', // L - orange
+  '#f06292', // + pentomino - pink
+  '#4db6ac', // U pentomino - teal
+  '#dce775', // Y pentomino - lime
+  '#fff176', // 1x1 Tetris reward - gold
+  '#90a4ae', // 3x3 hollow challenge piece - blue grey
 ];
 
 const PIECES = [
@@ -24,14 +29,35 @@ const PIECES = [
   [[5,5,0],[0,5,5],[0,0,0]],                  // Z
   [[6,0,0],[6,6,6],[0,0,0]],                  // J
   [[0,0,7],[7,7,7],[0,0,0]],                  // L
+  [[0,8,0],[8,8,8],[0,8,0]],                  // + pentomino
+  [[9,0,9],[9,9,9],[0,0,0]],                  // U pentomino
+  [[0,10],[10,10],[0,10],[0,10]],             // Y pentomino
+  [[11]],                                      // 1x1 Tetris reward
+  [[12,12,12],[12,0,12],[12,12,12]],          // 3x3 hollow challenge piece
 ];
 
+const SPECIAL_TYPES = [8, 9, 10, 12];
+const SPECIAL_PIECE_CHANCE = 0.10;
+const TETRIS_REWARD_TYPE = 11;
+
 const LINE_SCORES = [0, 100, 300, 500, 800];
+const TSPIN_SCORES = [100, 800, 1200, 1600];
+const TSPIN_LABELS = ['', 'SINGLE', 'DOUBLE', 'TRIPLE'];
+const PERFECT_CLEAR_SCORES = [0, 800, 1200, 1800, 2000];
+
+const FEATURES = {
+  hold: true,
+  combo: true,
+  specialPieces: true,
+};
 
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
 const nextCanvas = document.getElementById('next-canvas');
 const nextCtx = nextCanvas.getContext('2d');
+const holdCanvas = document.getElementById('hold-canvas');
+const holdCtx = holdCanvas.getContext('2d');
+const holdPanel = document.getElementById('hold-panel');
 const scoreEl = document.getElementById('score');
 const linesEl = document.getElementById('lines');
 const levelEl = document.getElementById('level');
@@ -61,15 +87,25 @@ themeSwitch.addEventListener('change', () => {
 });
 
 let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
+let held, holdLocked;
+let lastActionRotate, comboCount, b2bActive, effects, audioCtx;
 
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
 }
 
-function randomPiece() {
-  const type = Math.floor(Math.random() * 7) + 1;
+function freshPieceOf(type) {
   const shape = PIECES[type].map(row => [...row]);
   return { type, shape, x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2), y: 0 };
+}
+
+function randomPiece() {
+  if (FEATURES.specialPieces && Math.random() < SPECIAL_PIECE_CHANCE) {
+    const type = SPECIAL_TYPES[Math.floor(Math.random() * SPECIAL_TYPES.length)];
+    return freshPieceOf(type);
+  }
+  const type = Math.floor(Math.random() * 7) + 1;
+  return freshPieceOf(type);
 }
 
 function collide(shape, ox, oy) {
@@ -101,9 +137,21 @@ function tryRotate() {
     if (!collide(rotated, current.x + kick, current.y)) {
       current.shape = rotated;
       current.x += kick;
+      lastActionRotate = true;
       return;
     }
   }
+}
+
+function isTSpin() {
+  const corners = [[0, 0], [0, 2], [2, 0], [2, 2]];
+  let filled = 0;
+  for (const [r, c] of corners) {
+    const nx = current.x + c;
+    const ny = current.y + r;
+    if (nx < 0 || nx >= COLS || ny >= ROWS || (ny >= 0 && board[ny][nx])) filled++;
+  }
+  return filled >= 3;
 }
 
 function merge() {
@@ -113,7 +161,7 @@ function merge() {
         board[current.y + r][current.x + c] = current.shape[r][c];
 }
 
-function clearLines() {
+function clearLines(tSpin) {
   let cleared = 0;
   for (let r = ROWS - 1; r >= 0; r--) {
     if (board[r].every(v => v !== 0)) {
@@ -123,13 +171,73 @@ function clearLines() {
       r++;
     }
   }
+
+  if (!FEATURES.combo) {
+    if (cleared) {
+      lines += cleared;
+      score += (LINE_SCORES[cleared] || 0) * level;
+      level = Math.floor(lines / 10) + 1;
+      dropInterval = Math.max(100, 1000 - (level - 1) * 90);
+      updateHUD();
+    }
+    return;
+  }
+
+  let gained = 0;
+  const messages = [];
+
+  if (tSpin) {
+    gained += TSPIN_SCORES[cleared] * level;
+    messages.push(cleared > 0 ? `T-SPIN ${TSPIN_LABELS[cleared]}!` : 'T-SPIN!');
+  } else if (cleared) {
+    gained += LINE_SCORES[cleared] * level;
+    if (cleared === 4) messages.push('TETRIS!');
+  }
+
+  if (FEATURES.specialPieces && cleared === 4) {
+    next = freshPieceOf(TETRIS_REWARD_TYPE);
+    messages.push('PIEZA BONUS 1x1!');
+  }
+
+  if (cleared) {
+    comboCount++;
+    if (comboCount >= 2) {
+      gained += 50 * (comboCount - 1) * level;
+      messages.push(`COMBO x${comboCount}`);
+    }
+  } else {
+    comboCount = 0;
+  }
+
+  if (cleared) {
+    const isDifficult = cleared === 4 || tSpin;
+    if (isDifficult) {
+      if (b2bActive) {
+        gained += Math.round(gained * 0.5);
+        messages.push('BACK-TO-BACK!');
+      }
+      b2bActive = true;
+    } else {
+      b2bActive = false;
+    }
+  }
+
+  if (cleared && board.every(row => row.every(v => v === 0))) {
+    gained += PERFECT_CLEAR_SCORES[cleared] * level;
+    messages.push('PERFECT CLEAR!');
+  }
+
+  if (gained) score += gained;
   if (cleared) {
     lines += cleared;
-    score += (LINE_SCORES[cleared] || 0) * level;
     level = Math.floor(lines / 10) + 1;
     dropInterval = Math.max(100, 1000 - (level - 1) * 90);
-    updateHUD();
   }
+  if (messages.length) {
+    showEffect(messages);
+    playComboSound(messages);
+  }
+  if (gained || cleared) updateHUD();
 }
 
 function ghostY() {
@@ -148,6 +256,7 @@ function hardDrop() {
 function softDrop() {
   if (!collide(current.shape, current.x, current.y + 1)) {
     current.y++;
+    lastActionRotate = false;
     score += 1;
     updateHUD();
   } else {
@@ -156,14 +265,38 @@ function softDrop() {
 }
 
 function lockPiece() {
+  const tSpin = FEATURES.combo && current.type === 3 && lastActionRotate && isTSpin();
   merge();
-  clearLines();
+  clearLines(tSpin);
+  holdLocked = false;
+  holdPanel.classList.remove('locked');
   spawn();
+}
+
+function holdPiece() {
+  if (!FEATURES.hold || holdLocked || paused || gameOver) return;
+  if (held === null) {
+    held = current.type;
+    current = next;
+    next = randomPiece();
+    drawNext();
+  } else {
+    const swapType = held;
+    held = current.type;
+    current = freshPieceOf(swapType);
+  }
+  holdLocked = true;
+  holdPanel.classList.add('locked');
+  drawHold();
+  if (collide(current.shape, current.x, current.y)) {
+    endGame();
+  }
 }
 
 function spawn() {
   current = next;
   next = randomPiece();
+  lastActionRotate = false;
   if (collide(current.shape, current.x, current.y)) {
     endGame();
   }
@@ -186,6 +319,54 @@ function drawBlock(context, x, y, colorIndex, size, alpha) {
   context.fillStyle = 'rgba(255,255,255,0.12)';
   context.fillRect(x * size + 1, y * size + 1, size - 2, 4);
   context.globalAlpha = 1;
+}
+
+function showEffect(messages) {
+  effects.push({ text: messages.join('   '), start: performance.now(), duration: 1100 });
+}
+
+function drawEffects() {
+  const now = performance.now();
+  effects = effects.filter(e => now - e.start < e.duration);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 18px system-ui, sans-serif';
+  effects.forEach((e, i) => {
+    const t = (now - e.start) / e.duration;
+    ctx.globalAlpha = 1 - t;
+    ctx.fillStyle = '#ffd54f';
+    ctx.fillText(e.text, canvas.width / 2, canvas.height / 2 - 40 - i * 24 - t * 16);
+  });
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'start';
+}
+
+function ensureAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function playTone(freq, duration, type) {
+  ensureAudio();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type || 'sine';
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+
+function playComboSound(messages) {
+  if (messages.some(m => m.includes('PERFECT'))) {
+    playTone(1200, 0.35);
+    setTimeout(() => playTone(1600, 0.4), 100);
+    return;
+  }
+  if (messages.some(m => m.includes('BACK-TO-BACK'))) { playTone(880, 0.25, 'square'); return; }
+  if (messages.some(m => m.startsWith('T-SPIN'))) { playTone(660, 0.2, 'triangle'); return; }
+  if (messages.some(m => m.startsWith('COMBO'))) { playTone(440 + comboCount * 40, 0.15); return; }
 }
 
 function drawGrid() {
@@ -225,6 +406,8 @@ function draw() {
   for (let r = 0; r < current.shape.length; r++)
     for (let c = 0; c < current.shape[r].length; c++)
       drawBlock(ctx, current.x + c, current.y + r, current.shape[r][c], BLOCK);
+
+  if (FEATURES.combo) drawEffects();
 }
 
 function drawNext() {
@@ -236,6 +419,18 @@ function drawNext() {
   for (let r = 0; r < shape.length; r++)
     for (let c = 0; c < shape[r].length; c++)
       drawBlock(nextCtx, offX + c, offY + r, shape[r][c], NB);
+}
+
+function drawHold() {
+  const NB = 30;
+  holdCtx.clearRect(0, 0, holdCanvas.width, holdCanvas.height);
+  if (held === null) return;
+  const shape = PIECES[held];
+  const offX = Math.floor((4 - shape[0].length) / 2);
+  const offY = Math.floor((4 - shape.length) / 2);
+  for (let r = 0; r < shape.length; r++)
+    for (let c = 0; c < shape[r].length; c++)
+      drawBlock(holdCtx, offX + c, offY + r, shape[r][c], NB);
 }
 
 function endGame() {
@@ -268,6 +463,7 @@ function loop(ts) {
     dropAccum = 0;
     if (!collide(current.shape, current.x, current.y + 1)) {
       current.y++;
+      lastActionRotate = false;
     } else {
       lockPiece();
     }
@@ -286,9 +482,17 @@ function init() {
   gameOver = false;
   dropInterval = 1000;
   dropAccum = 0;
+  held = null;
+  holdLocked = false;
+  holdPanel.classList.remove('locked');
+  lastActionRotate = false;
+  comboCount = 0;
+  b2bActive = false;
+  effects = [];
   lastTime = performance.now();
   next = randomPiece();
   spawn();
+  drawHold();
   updateHUD();
   overlay.classList.add('hidden');
   cancelAnimationFrame(animId);
@@ -300,10 +504,10 @@ document.addEventListener('keydown', e => {
   if (paused || gameOver) return;
   switch (e.code) {
     case 'ArrowLeft':
-      if (!collide(current.shape, current.x - 1, current.y)) current.x--;
+      if (!collide(current.shape, current.x - 1, current.y)) { current.x--; lastActionRotate = false; }
       break;
     case 'ArrowRight':
-      if (!collide(current.shape, current.x + 1, current.y)) current.x++;
+      if (!collide(current.shape, current.x + 1, current.y)) { current.x++; lastActionRotate = false; }
       break;
     case 'ArrowDown':
       softDrop();
@@ -315,6 +519,11 @@ document.addEventListener('keydown', e => {
     case 'Space':
       e.preventDefault();
       hardDrop();
+      break;
+    case 'KeyC':
+    case 'ShiftLeft':
+    case 'ShiftRight':
+      holdPiece();
       break;
   }
   updateHUD();
